@@ -1,0 +1,229 @@
+---
+title: "Building a Blog with Next.js, MDX, and Contentlayer"
+description: "A comprehensive guide to building a modern blog with markdown rendering, syntax highlighting, and a table of contents using Next.js 13."
+image: /images/blog/blog-post-1.jpg
+date: "2023-08-01"
+authors:
+  - shadcn
+---
+
+Building a blog is one of the best ways to learn a new framework. In this post, we'll walk through how this blog is built using **Next.js 13**, **MDX**, and **Contentlayer** — complete with syntax highlighting and an auto-generated table of contents.
+
+## Project Setup
+
+Start by creating a new Next.js project and installing the required dependencies:
+
+```bash
+npx create-next-app@latest my-blog --typescript --tailwind --app
+cd my-blog
+```
+
+Then install Contentlayer and the MDX plugins:
+
+```bash
+npm install contentlayer next-contentlayer
+npm install rehype-pretty-code rehype-slug rehype-autolink-headings shiki
+npm install remark-gfm
+```
+
+## Configuring Contentlayer
+
+Contentlayer transforms your MDX files into type-safe JSON data. Create a `contentlayer.config.js` at the root of your project:
+
+```js title="contentlayer.config.js"
+import { defineDocumentType, makeSource } from "contentlayer/source-files"
+import rehypePrettyCode from "rehype-pretty-code"
+import rehypeSlug from "rehype-slug"
+
+export const Post = defineDocumentType(() => ({
+  name: "Post",
+  filePathPattern: `blog/**/*.mdx`,
+  contentType: "mdx",
+  fields: {
+    title: { type: "string", required: true },
+    description: { type: "string" },
+    date: { type: "date", required: true },
+    published: { type: "boolean", default: true },
+  },
+}))
+
+export default makeSource({
+  contentDirPath: "./content",
+  documentTypes: [Post],
+  mdx: {
+    remarkPlugins: [remarkGfm],
+    rehypePlugins: [rehypeSlug, [rehypePrettyCode, { theme: "github-dark" }]],
+  },
+})
+```
+
+## Writing MDX Content
+
+MDX lets you use JSX components inside your markdown. Here's what a typical blog post looks like:
+
+```mdx
+---
+title: My First Post
+date: "2023-01-01"
+---
+
+This is a paragraph with **bold** and _italic_ text.
+
+## A Heading
+
+Content under the heading.
+```
+
+### Using Custom Components
+
+You can pass custom components to your MDX renderer to style elements consistently:
+
+```tsx title="components/mdx-components.tsx"
+import { useMDXComponent } from "next-contentlayer/hooks"
+
+const components = {
+  h1: ({ className, ...props }) => (
+    <h1 className="text-4xl font-bold tracking-tight" {...props} />
+  ),
+  h2: ({ className, ...props }) => (
+    <h2 className="text-3xl font-semibold tracking-tight" {...props} />
+  ),
+  pre: ({ className, ...props }) => (
+    <pre className="overflow-x-auto rounded-lg bg-black p-4" {...props} />
+  ),
+}
+
+export function Mdx({ code }: { code: string }) {
+  const Component = useMDXComponent(code)
+  return <Component components={components} />
+}
+```
+
+### Inline Code and Links
+
+You can also use `inline code` and [links](https://nextjs.org) in your content. The typography plugin handles the styling automatically.
+
+## Syntax Highlighting
+
+We use `rehype-pretty-code` powered by [Shiki](https://shiki.matsu.io/) for syntax highlighting. It supports line highlighting and word highlighting out of the box.
+
+Here's an example with a React component:
+
+```tsx {1,4-6} title="app/page.tsx"
+import { allPosts } from "contentlayer/generated"
+
+export default function HomePage() {
+  const posts = allPosts
+    .filter((post) => post.published)
+    .sort((a, b) => new Date(b.date) - new Date(a.date))
+
+  return (
+    <div>
+      {posts.map((post) => (
+        <article key={post._id}>
+          <h2>{post.title}</h2>
+          <p>{post.description}</p>
+        </article>
+      ))}
+    </div>
+  )
+}
+```
+
+And a CSS example:
+
+```css title="styles/mdx.css"
+[data-rehype-pretty-code-fragment] code {
+  @apply grid min-w-full break-words rounded-none border-0;
+  counter-reset: line;
+}
+
+[data-rehype-pretty-code-fragment] .line {
+  @apply px-4 py-1;
+}
+
+[data-rehype-pretty-code-fragment] .line--highlighted {
+  @apply bg-slate-300 bg-opacity-10;
+}
+```
+
+## Building the Table of Contents
+
+A table of contents improves navigation for longer posts. We parse the headings from the raw markdown using `remark` and `mdast-util-toc`:
+
+```ts title="lib/toc.ts"
+import { toc } from "mdast-util-toc"
+import { remark } from "remark"
+
+export async function getTableOfContents(content: string) {
+  const result = await remark().use(getToc).process(content)
+  return result.data
+}
+```
+
+The TOC component uses `IntersectionObserver` to highlight the active heading as the user scrolls:
+
+```tsx title="components/toc.tsx"
+"use client"
+
+import { useEffect, useState } from "react"
+
+function useActiveItem(itemIds: string[]) {
+  const [activeId, setActiveId] = useState("")
+
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            setActiveId(entry.target.id)
+          }
+        })
+      },
+      { rootMargin: "0% 0% -80% 0%" }
+    )
+
+    itemIds.forEach((id) => {
+      const el = document.getElementById(id)
+      if (el) observer.observe(el)
+    })
+
+    return () => observer.disconnect()
+  }, [itemIds])
+
+  return activeId
+}
+```
+
+## Deploying Your Blog
+
+Once your blog is ready, deploy it to [Vercel](https://vercel.com) with a single command:
+
+```bash
+npx vercel
+```
+
+Or connect your GitHub repository for automatic deployments on every push. Vercel will automatically detect your Next.js project and configure the build settings.
+
+### Environment Variables
+
+Make sure to set the required environment variables in your Vercel project settings:
+
+| Variable              | Description                     |
+| --------------------- | ------------------------------- |
+| `NEXT_PUBLIC_APP_URL` | Your production URL             |
+| `NEXTAUTH_URL`        | Authentication callback URL     |
+| `NEXTAUTH_SECRET`     | A random secret for NextAuth.js |
+
+## Conclusion
+
+Building a blog with Next.js 13, MDX, and Contentlayer gives you a powerful, type-safe content pipeline with excellent developer experience. The combination of server components, static generation, and MDX provides the best of both worlds: dynamic functionality with static performance.
+
+The key takeaways:
+
+- **Contentlayer** provides type-safe content management
+- **rehype-pretty-code** delivers beautiful syntax highlighting
+- **mdast-util-toc** generates an automatic table of contents
+- **Next.js 13 App Router** enables layouts, loading states, and server components
+
+Happy blogging!
